@@ -293,6 +293,47 @@ jobs:
             libmbedtls-dev \
             libswresample-dev \
             libswscale-dev
+      # OBS 32.2.2 ships FFmpeg 8 (avformat-62/avcodec-62/avutil-60).
+      # The legacy OBS 32.0.1 plugin template still carries older FFmpeg
+      # import libraries, so use the exact Qt6 dependency bundle pinned by
+      # the OBS 32.2.2 source preset when compiling the Windows plugin.
+      - name: Provision OBS 32.2.2 FFmpeg development libraries (Windows)
+        if: matrix.obs == '32' && matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/obsproject/obs-deps/releases/download/2026-07-15/windows-deps-qt6-2026-07-15-x64.zip'
+          $expectedHash = '7c7f985711d80467bdc1795b6592275a27d5b0e5a2c7a61db1f2c1d08d6a5579'
+          $archive = Join-Path $env:RUNNER_TEMP 'obs-deps-2026-07-15-x64.zip'
+          $depsRoot = Join-Path $env:RUNNER_TEMP 'obs-deps-2026-07-15-x64'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "OBS dependency archive SHA256 mismatch: $actualHash"
+          }
+          if (Test-Path $depsRoot) { Remove-Item -Recurse -Force $depsRoot }
+          New-Item -ItemType Directory -Path $depsRoot | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $depsRoot -Force
+          $avformatImport = Get-ChildItem -Path $depsRoot -Recurse -File |
+            Where-Object { $_.Name -in @('avformat.lib', 'avformat-62.lib') } |
+            Select-Object -First 1
+          if (!$avformatImport) {
+            throw 'The OBS 32.2.2 dependency archive does not contain the FFmpeg avformat import library.'
+          }
+          $ffmpegRoot = Split-Path (Split-Path $avformatImport.FullName -Parent) -Parent
+          foreach ($required in @(
+            'include\libavformat\avformat.h',
+            'lib\avformat.lib',
+            'lib\avcodec.lib',
+            'lib\avutil.lib'
+          )) {
+            if (!(Test-Path (Join-Path $ffmpegRoot $required))) {
+              throw "Incomplete FFmpeg development prefix: missing $required under $ffmpegRoot"
+            }
+          }
+          "OBS_SRTLA_FFMPEG_ROOT=$ffmpegRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using OBS 32.2.2 FFmpeg development prefix: $ffmpegRoot"
+
       - name: Configure Release build
         if: matrix.platform == 'windows'
         shell: pwsh
