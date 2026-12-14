@@ -349,6 +349,24 @@ jobs:
             '-DOBS_SRTLA_BUILD_VENDOR_SRT=ON',
             '-DOBS_SRTLA_REQUIRE_PLUGIN=ON'
           )
+          if ('${{ matrix.obs }}' -eq '32' -and $env:OBS_SRTLA_FFMPEG_ROOT) {
+            # Force the exact import libraries from the OBS 32.2.2 dependency
+            # bundle. CMAKE_PREFIX_PATH from the legacy OBS template contains
+            # older FFmpeg libraries and otherwise takes precedence over HINTS.
+            $ffmpegLib = Join-Path $env:OBS_SRTLA_FFMPEG_ROOT 'lib'
+            $ffmpegInclude = Join-Path $env:OBS_SRTLA_FFMPEG_ROOT 'include'
+            foreach ($required in @('avformat.lib', 'avcodec.lib', 'avutil.lib')) {
+              if (!(Test-Path (Join-Path $ffmpegLib $required))) {
+                throw "Missing pinned OBS FFmpeg import library: $required"
+              }
+            }
+            $cmakeArgs += @(
+              "-DOBS_SRTLA_FFMPEG_INCLUDE_DIR=$ffmpegInclude",
+              "-DOBS_SRTLA_FFMPEG_AVFORMAT=$(Join-Path $ffmpegLib 'avformat.lib')",
+              "-DOBS_SRTLA_FFMPEG_AVCODEC=$(Join-Path $ffmpegLib 'avcodec.lib')",
+              "-DOBS_SRTLA_FFMPEG_AVUTIL=$(Join-Path $ffmpegLib 'avutil.lib')"
+            )
+          }
           # The OBS 33 action options contain a quoted generator name
           # (-G "Visual Studio 18 2026"), so split on whitespace outside
           # double quotes and strip the quotes.
