@@ -55,6 +55,8 @@ struct SrtlaOutput {
 	std::atomic_bool needs_muxer_reset{false};
 	std::atomic_bool capture_active{false};
 	std::atomic_bool fatal_signal_queued{false};
+	std::atomic<std::uint64_t> video_packets_received{0};
+	std::atomic<std::uint64_t> audio_packets_received{0};
 	std::unique_ptr<OutputCaptureLifecycle> capture_lifecycle;
 	std::unique_ptr<MpegTsAvformatSink> muxer;
 	std::unique_ptr<SrtSession> session;
@@ -926,12 +928,18 @@ static bool srtla_output_start(void *opaque)
 		restore_shared_bitrate(data);
 		return false;
 	}
+	data->video_packets_received.store(0);
+	data->audio_packets_received.store(0);
 	data->running.store(true);
 	try {
 		start_worker(data);
 		if (!data->capture_lifecycle->initialize_and_begin(capture_error))
 			throw std::runtime_error(capture_error);
 		data->capture_active.store(data->capture_lifecycle->active());
+		blog(LOG_INFO, "[SRTLA] OBS data capture started (active=%s, video_encoder=%s, audio_encoder=%s)",
+		     data->capture_active.load() ? "yes" : "no",
+		     obs_encoder_get_name(obs_output_get_video_encoder(data->output)),
+		     obs_encoder_get_name(obs_output_get_audio_encoder(data->output, 0)));
 		start_abr_worker(data);
 	} catch (...) {
 		obs_output_set_last_error(data->output,
@@ -976,8 +984,28 @@ static void srtla_output_stop(void *opaque, uint64_t ts)
 static void srtla_output_encoded_packet(void *opaque, struct encoder_packet *packet)
 {
 	auto *data = static_cast<SrtlaOutput *>(opaque);
-	if (!data->running.load() || !packet || !packet->data || packet->size == 0)
+	if (!data->running.load())
 		return;
+	if (!packet) {
+		blog(LOG_ERROR, "[SRTLA] OBS reported an encoder error (NULL encoded packet)");
+		obs_output_signal_stop(data->output, OBS_OUTPUT_ENCODE_ERROR);
+		return;
+	}
+	if (!packet->data || packet->size == 0) {
+		blog(LOG_WARNING, "[SRTLA] OBS delivered an empty encoded packet (type=%d)", (int)packet->type);
+		return;
+	}
+	if (packet->type == OBS_ENCODER_VIDEO) {
+		const auto count = data->video_packets_received.fetch_add(1) + 1;
+		if (count == 1)
+			blog(LOG_INFO, "[SRTLA] First encoded video packet received (%zu bytes, keyframe=%s)",
+			     packet->size, packet->keyframe ? "yes" : "no");
+	} else if (packet->type == OBS_ENCODER_AUDIO) {
+		const auto count = data->audio_packets_received.fetch_add(1) + 1;
+		if (count == 1)
+			blog(LOG_INFO, "[SRTLA] First encoded audio packet received (%zu bytes, track=%zu)",
+			     packet->size, packet->track_idx);
+	}
 	// After a reconnect the bounded queue drops everything until the next
 	// keyframe.  Do not let an intervening delta frame mark PAT/PMT as already
 	// emitted; otherwise the first accepted keyframe would lack fresh tables.

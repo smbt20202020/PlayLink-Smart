@@ -293,6 +293,48 @@ jobs:
             libmbedtls-dev \
             libswresample-dev \
             libswscale-dev
+      # OBS 32.2.2 ships FFmpeg 8 (avformat-62/avcodec-62/avutil-60).
+      # The legacy OBS 32.0.1 plugin template still carries older FFmpeg
+      # import libraries. FFmpeg is in the base obs-deps archive (not the
+      # separate Qt6 archive), so use the exact base dependency bundle pinned
+      # by the OBS 32.2.2 source preset when compiling the Windows plugin.
+      - name: Provision OBS 32.2.2 FFmpeg development libraries (Windows)
+        if: matrix.obs == '32' && matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/obsproject/obs-deps/releases/download/2026-07-15/windows-deps-2026-07-15-x64.zip'
+          $expectedHash = '6f90e9598fa10cff5ad23cdcfae49b87868c07bf896b02cd464582b4ce2f2ba9'
+          $archive = Join-Path $env:RUNNER_TEMP 'obs-deps-2026-07-15-base-x64.zip'
+          $depsRoot = Join-Path $env:RUNNER_TEMP 'obs-deps-2026-07-15-base-x64'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "OBS dependency archive SHA256 mismatch: $actualHash"
+          }
+          if (Test-Path $depsRoot) { Remove-Item -Recurse -Force $depsRoot }
+          New-Item -ItemType Directory -Path $depsRoot | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $depsRoot -Force
+          $avformatImport = Get-ChildItem -Path $depsRoot -Recurse -File |
+            Where-Object { $_.Name -in @('avformat.lib', 'avformat-62.lib') } |
+            Select-Object -First 1
+          if (!$avformatImport) {
+            throw 'The OBS 32.2.2 dependency archive does not contain the FFmpeg avformat import library.'
+          }
+          $ffmpegRoot = Split-Path (Split-Path $avformatImport.FullName -Parent) -Parent
+          foreach ($required in @(
+            'include\libavformat\avformat.h',
+            'lib\avformat.lib',
+            'lib\avcodec.lib',
+            'lib\avutil.lib'
+          )) {
+            if (!(Test-Path (Join-Path $ffmpegRoot $required))) {
+              throw "Incomplete FFmpeg development prefix: missing $required under $ffmpegRoot"
+            }
+          }
+          "OBS_SRTLA_FFMPEG_ROOT=$ffmpegRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using OBS 32.2.2 FFmpeg development prefix: $ffmpegRoot"
+
       - name: Configure Release build
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -307,6 +349,24 @@ jobs:
             '-DOBS_SRTLA_BUILD_VENDOR_SRT=ON',
             '-DOBS_SRTLA_REQUIRE_PLUGIN=ON'
           )
+          if ('${{ matrix.obs }}' -eq '32' -and $env:OBS_SRTLA_FFMPEG_ROOT) {
+            # Force the exact import libraries from the OBS 32.2.2 dependency
+            # bundle. CMAKE_PREFIX_PATH from the legacy OBS template contains
+            # older FFmpeg libraries and otherwise takes precedence over HINTS.
+            $ffmpegLib = Join-Path $env:OBS_SRTLA_FFMPEG_ROOT 'lib'
+            $ffmpegInclude = Join-Path $env:OBS_SRTLA_FFMPEG_ROOT 'include'
+            foreach ($required in @('avformat.lib', 'avcodec.lib', 'avutil.lib')) {
+              if (!(Test-Path (Join-Path $ffmpegLib $required))) {
+                throw "Missing pinned OBS FFmpeg import library: $required"
+              }
+            }
+            $cmakeArgs += @(
+              "-DOBS_SRTLA_FFMPEG_INCLUDE_DIR=$ffmpegInclude",
+              "-DOBS_SRTLA_FFMPEG_AVFORMAT=$(Join-Path $ffmpegLib 'avformat.lib')",
+              "-DOBS_SRTLA_FFMPEG_AVCODEC=$(Join-Path $ffmpegLib 'avcodec.lib')",
+              "-DOBS_SRTLA_FFMPEG_AVUTIL=$(Join-Path $ffmpegLib 'avutil.lib')"
+            )
+          }
           # The OBS 33 action options contain a quoted generator name
           # (-G "Visual Studio 18 2026"), so split on whitespace outside
           # double quotes and strip the quotes.
