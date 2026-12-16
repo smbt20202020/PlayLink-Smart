@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - master
+      - fix/obs322-ffmpeg62-build
     tags:
       - "[0-9]*.[0-9]*.[0-9]*"
   pull_request:
@@ -293,6 +294,29 @@ jobs:
             libmbedtls-dev \
             libswresample-dev \
             libswscale-dev
+      - name: Provision OBS 32.2 FFmpeg runtime libraries (Windows)
+        if: matrix.obs == '32' && matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = 'windows-deps-qt6-2026-07-15-x64.zip'
+          $url = 'https://github.com/obsproject/obs-deps/releases/download/2026-07-15/' + $archive
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $expected = '7c7f985711d80467bdc1795b6592275a7c7f985711d80467bdc1795b6592275a'
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "OBS dependency archive SHA256 mismatch: $actual" }
+          $destination = Join-Path $PWD 'obs-deps-2026-07-15'
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force
+          $header = Get-ChildItem -Path $destination -Recurse -File -Filter 'avformat.h' | Select-Object -First 1
+          if (-not $header) { throw 'FFmpeg avformat.h was not found in OBS dependencies' }
+          $ffmpegRoot = Split-Path (Split-Path (Split-Path $header.FullName -Parent) -Parent) -Parent
+          foreach ($library in @('avformat', 'avcodec', 'avutil')) {
+            $found = Get-ChildItem -Path (Join-Path $ffmpegRoot 'lib') -Recurse -File |
+              Where-Object { $_.Name -match ('^' + $library + '(-62)?\.lib$') } | Select-Object -First 1
+            if (-not $found) { throw "FFmpeg import library $library was not found under $ffmpegRoot/lib" }
+          }
+          "OBS_SRTLA_FFMPEG_ROOT=$ffmpegRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using OBS 32.2 FFmpeg development libraries from $ffmpegRoot"
       - name: Configure Release build
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -315,6 +339,9 @@ jobs:
             ForEach-Object { $_.Value.Trim('"') })
           if ($obsArgs -notcontains '-G') {
             $cmakeArgs += @('-G', 'Visual Studio 17 2022', '-A', 'x64')
+          }
+          if ($env:OBS_SRTLA_FFMPEG_ROOT) {
+            $cmakeArgs += "-DOBS_SRTLA_FFMPEG_ROOT=$env:OBS_SRTLA_FFMPEG_ROOT"
           }
           cmake @cmakeArgs @obsArgs
           if ($LASTEXITCODE -ne 0) { throw 'CMake configuration failed' }
