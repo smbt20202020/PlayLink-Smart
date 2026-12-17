@@ -56,6 +56,7 @@ private:
 	void showSimplePage();
 	void showAdvancedPage();
 	void syncSimpleView();
+	void updateSimpleChart();
 	void loadProfile();
 	bool saveProfile();
 
@@ -89,6 +90,9 @@ private:
 	QToolButton *historyCollapse_ = nullptr;
 	std::array<HistoryChartWidget *, 3> historyCharts_{};
 	QWidget *historyPanel_ = nullptr;
+	HistoryChartWidget *simpleChart_ = nullptr;
+	// Totals across all adapters (Mb/s): offered, delivered, CC target.
+	std::array<std::deque<double>, 3> totalHistory_{};
 	std::unordered_map<std::string, std::array<std::deque<double>, 6>> linkHistory_;
 	std::string selectedLinkKey_;
 	int historyWindowSeconds_ = 60;

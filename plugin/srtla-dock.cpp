@@ -569,13 +569,38 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	simpleStart_->setFont(startFont);
 	advancedButton_ = new QPushButton(tr("Advanced settings"), simplePage);
 	advancedButton_->setFlat(true);
-	simpleLayout->addStretch(1);
 	simpleLayout->addWidget(brand);
 	simpleLayout->addWidget(simpleStatus_);
 	simpleLayout->addWidget(simpleDetail_);
+
+	// Total throughput chart (all networks combined) for the simple page.
+	auto *chartBox = new QWidget(simplePage);
+	auto *chartBoxLayout = new QVBoxLayout(chartBox);
+	chartBoxLayout->setContentsMargins(0, 0, 0, 0);
+	chartBoxLayout->setSpacing(2);
+	auto *simpleLegend = new QHBoxLayout();
+	simpleLegend->setContentsMargins(0, 0, 0, 0);
+	const auto addSimpleLegendItem = [simpleLegend, chartBox](const QString &name, const QColor &color, Qt::PenStyle style) {
+		auto *swatch = new QLabel(style == Qt::DashLine ? QStringLiteral("┄┄") : QStringLiteral("━━"), chartBox);
+		swatch->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(color.name()));
+		simpleLegend->addWidget(swatch);
+		simpleLegend->addWidget(new QLabel(name, chartBox));
+	};
+	addSimpleLegendItem(tr("Offered"), QColor(184, 196, 216), Qt::SolidLine);
+	addSimpleLegendItem(tr("Delivered"), QColor(111, 199, 164), Qt::SolidLine);
+	addSimpleLegendItem(tr("CC target"), QColor(225, 173, 82), Qt::DashLine);
+	simpleLegend->addWidget(new QLabel(tr("Mb/s · shared scale"), chartBox));
+	simpleLegend->addStretch(1);
+	chartBoxLayout->addLayout(simpleLegend);
+	chartBoxLayout->addWidget(new QLabel(tr("Offered, delivered & congestion target"), chartBox));
+	simpleChart_ = new HistoryChartWidget(chartBox);
+	simpleChart_->setMinimumHeight(110);
+	chartBoxLayout->addWidget(simpleChart_, 1);
+	simpleLayout->addWidget(chartBox, 1);
+
 	simpleLayout->addSpacing(6);
 	simpleLayout->addWidget(simpleStart_);
-	simpleLayout->addStretch(2);
+	simpleLayout->addSpacing(4);
 	auto *simpleFooter = new QHBoxLayout();
 	simpleFooter->setContentsMargins(0, 0, 0, 0);
 	simpleFooter->addStretch(1);
@@ -815,6 +840,9 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 		historyCharts_[index] = new HistoryChartWidget(container);
 		historyCharts_[index]->setMinimumHeight(index == 0 ? 124 : 96);
 		chartLayout->addWidget(historyCharts_[index], 1);
+		// RTT and NAK-rate charts are hidden in PlayLink Smart (data is still collected).
+		if (index != 0)
+			container->setVisible(false);
 		chartGrid->addWidget(container, index == 0 ? 0 : 1, index == 0 ? 0 : static_cast<int>(index - 1),
 			index == 0 ? 1 : 1, index == 0 ? 2 : 1);
 	}
@@ -1158,6 +1186,9 @@ void SrtlaDock::stopOutput()
 		metricHistory_[index].clear();
 	}
 	linkHistory_.clear();
+	for (auto &totals : totalHistory_)
+		totals.clear();
+	updateSimpleChart();
 	updateOverviewSparklines();
 	updateHistoryPanel();
 }
@@ -1387,12 +1418,10 @@ void SrtlaDock::updateHistoryPanel()
 	if (history[3].empty() || history[4].empty() || history[5].empty()) {
 		historyNow_->setText(tr("No history yet · start output to collect link telemetry"));
 	} else {
-		historyNow_->setText(tr("Now · Offered %1 Mb/s · Delivered %2 Mb/s · CC target %3 Mb/s · RTT %4 ms · NAK %5%")
+		historyNow_->setText(tr("Now · Offered %1 Mb/s · Delivered %2 Mb/s · CC target %3 Mb/s")
 			.arg(history[3].back(), 0, 'f', 1)
 			.arg(history[4].back(), 0, 'f', 1)
-			.arg(history[5].back(), 0, 'f', 1)
-			.arg(history[1].empty() ? 0.0 : history[1].back(), 0, 'f', 0)
-			.arg(history[2].empty() ? 0.0 : history[2].back(), 0, 'f', 1));
+			.arg(history[5].back(), 0, 'f', 1));
 	}
 	const std::vector<HistoryChartWidget::Series> bandwidth = {
 		{tr("Offered"), history_tail(history[3], historyWindowSeconds_), QColor(184, 196, 216), Qt::SolidLine},
@@ -1405,6 +1434,18 @@ void SrtlaDock::updateHistoryPanel()
 	historyCharts_[0]->setSeries(bandwidth, historyWindowSeconds_);
 	historyCharts_[1]->setSeries(rtt, historyWindowSeconds_);
 	historyCharts_[2]->setSeries(nak, historyWindowSeconds_);
+}
+
+void SrtlaDock::updateSimpleChart()
+{
+	if (!simpleChart_)
+		return;
+	constexpr int windowSeconds = 60;
+	const std::vector<HistoryChartWidget::Series> series = {
+		{tr("Offered"), history_tail(totalHistory_[0], windowSeconds), QColor(184, 196, 216), Qt::SolidLine},
+		{tr("Delivered"), history_tail(totalHistory_[1], windowSeconds), QColor(111, 199, 164), Qt::SolidLine},
+		{tr("CC target"), history_tail(totalHistory_[2], windowSeconds), QColor(225, 173, 82), Qt::DashLine}};
+	simpleChart_->setSeries(series, windowSeconds);
 }
 
 void SrtlaDock::showSimplePage()
@@ -1747,6 +1788,10 @@ void SrtlaDock::refreshStatus()
 	appendMetric(3, videoValue);
 	appendMetric(4, targetValue);
 	appendMetric(5, active);
+	append_sample(totalHistory_[0], static_cast<double>(offered) / 1000000.0);
+	append_sample(totalHistory_[1], static_cast<double>(delivered) / 1000000.0);
+	append_sample(totalHistory_[2], static_cast<double>(ccTarget) / 1000000.0);
+	updateSimpleChart();
 	metricValues_[0]->setText(abr_sparkline_label(abrState));
 	metricValues_[0]->setToolTip(visible_text(abrState));
 	metricValues_[1]->setText(srtReady ? QStringLiteral("%1 / %2").arg(root.value(QStringLiteral("srt_rtt_ms")).toInteger()).arg(root.value(QStringLiteral("srt_latency_ms")).toInteger()) : QStringLiteral("--"));
