@@ -595,6 +595,10 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	simpleChart_->setMinimumHeight(70);
 	simpleChart_->setMaximumHeight(140);
 	simpleLayout->addWidget(simpleChart_, 1);
+	simpleNow_ = new QLabel(simplePage);
+	simpleNow_->setAlignment(Qt::AlignCenter);
+	simpleNow_->setWordWrap(true);
+	simpleLayout->addWidget(simpleNow_);
 	simpleLayout->addStretch(1);
 
 	// --- Page 2: advanced view (encoder, bitrate, network adapters) -------
@@ -929,6 +933,7 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	});
 	refreshAdapters();
 	syncSimpleView();
+	updateSimpleChart();
 	timer_->start();
 }
 
@@ -1436,6 +1441,15 @@ void SrtlaDock::updateSimpleChart()
 		{tr("Delivered"), history_tail(totalHistory_[1], windowSeconds), QColor(111, 199, 164), Qt::SolidLine},
 		{tr("CC target"), history_tail(totalHistory_[2], windowSeconds), QColor(225, 173, 82), Qt::DashLine}};
 	simpleChart_->setSeries(series, windowSeconds);
+	if (simpleNow_) {
+		const auto latest = [this](std::size_t index) {
+			return totalHistory_[index].empty() ? 0.0 : totalHistory_[index].back();
+		};
+		simpleNow_->setText(tr("Now · Offered %1 Mb/s · Delivered %2 Mb/s · CC target %3 Mb/s")
+					    .arg(latest(0), 0, 'f', 1)
+					    .arg(latest(1), 0, 'f', 1)
+					    .arg(latest(2), 0, 'f', 1));
+	}
 }
 
 void SrtlaDock::showSimplePage()
