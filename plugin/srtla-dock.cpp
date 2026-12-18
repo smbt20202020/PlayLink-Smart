@@ -571,10 +571,15 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	advancedButton_ = new QPushButton(QStringLiteral("\u2699"), simplePage);
 	advancedButton_->setToolTip(tr("Advanced settings"));
 	advancedButton_->setFixedSize(40, 40);
+	advancedButton_->setFlat(true);
+	advancedButton_->setFocusPolicy(Qt::NoFocus);
 	advancedButton_->setCursor(Qt::PointingHandCursor);
+	// No frame or background; padding 0 so the glyph is never clipped.
 	advancedButton_->setStyleSheet(QStringLiteral(
-		"QPushButton { font-size: 20px; border: none; border-radius: 6px; background-color: rgba(128,128,128,0.25); }"
-		"QPushButton:hover { background-color: rgba(128,128,128,0.45); }"));
+		"QPushButton { border: none; background: transparent; padding: 0px; margin: 0px; "
+		"font-family: 'Segoe UI Symbol', 'Segoe UI', sans-serif; font-size: 24px; color: #d0d0d0; }"
+		"QPushButton:hover { color: #ffffff; background: transparent; }"
+		"QPushButton:pressed { color: #9a9a9a; background: transparent; }"));
 	simpleLayout->addWidget(brand);
 	simpleLayout->addWidget(simpleStatus_);
 	simpleLayout->addWidget(simpleDetail_);
