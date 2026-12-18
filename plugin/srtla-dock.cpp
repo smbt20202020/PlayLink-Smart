@@ -572,6 +572,9 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	simpleLayout->addWidget(brand);
 	simpleLayout->addWidget(simpleStatus_);
 	simpleLayout->addWidget(simpleDetail_);
+	simpleLayout->addSpacing(6);
+	simpleLayout->addWidget(simpleStart_);
+	simpleLayout->addSpacing(8);
 
 	// Total throughput chart (all networks combined) for the simple page.
 	auto *chartBox = new QWidget(simplePage);
@@ -597,9 +600,6 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	simpleChart_->setMinimumHeight(110);
 	chartBoxLayout->addWidget(simpleChart_, 1);
 	simpleLayout->addWidget(chartBox, 1);
-
-	simpleLayout->addSpacing(6);
-	simpleLayout->addWidget(simpleStart_);
 	simpleLayout->addSpacing(4);
 	auto *simpleFooter = new QHBoxLayout();
 	simpleFooter->setContentsMargins(0, 0, 0, 0);
@@ -1508,6 +1508,14 @@ void SrtlaDock::syncSimpleView()
 	simpleDetail_->setText(detail);
 	simpleDetail_->setVisible(!detail.isEmpty());
 	simpleStart_->setText(startStop_->text());
+	// Green while idle (Start), red while streaming (Stop).
+	const QString buttonColor = running_ ? QStringLiteral("#d64545") : QStringLiteral("#2e9e6b");
+	const QString buttonHover = running_ ? QStringLiteral("#e05a5a") : QStringLiteral("#38b27c");
+	simpleStart_->setStyleSheet(QStringLiteral("QPushButton { background-color: %1; color: white; border: none; "
+						   "border-radius: 6px; padding: 8px 16px; }"
+						   "QPushButton:hover { background-color: %2; }"
+						   "QPushButton:pressed { background-color: %1; }")
+					    .arg(buttonColor, buttonHover));
 }
 
 void SrtlaDock::saveSelectedLinks()
