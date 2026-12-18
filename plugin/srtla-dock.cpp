@@ -543,69 +543,54 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	// --- Page 1: simple view (what the end user sees) ---------------------
 	auto *simplePage = new QWidget(stack_);
 	auto *simpleLayout = new QVBoxLayout(simplePage);
-	simpleLayout->setContentsMargins(16, 16, 16, 10);
-	simpleLayout->setSpacing(10);
+	simpleLayout->setContentsMargins(10, 8, 10, 8);
+	simpleLayout->setSpacing(4);
 	auto *brand = new QLabel(QString::fromUtf8(PLAYLINK_APP_NAME), simplePage);
 	QFont brandFont = brand->font();
-	brandFont.setPointSize(brandFont.pointSize() + 6);
+	brandFont.setPointSize(brandFont.pointSize() + 4);
 	brandFont.setWeight(QFont::Bold);
 	brand->setFont(brandFont);
 	brand->setAlignment(Qt::AlignCenter);
 	simpleStatus_ = new QLabel(tr("Ready"), simplePage);
 	QFont statusFont = simpleStatus_->font();
-	statusFont.setPointSize(statusFont.pointSize() + 3);
+	statusFont.setPointSize(statusFont.pointSize() + 2);
 	statusFont.setWeight(QFont::DemiBold);
 	simpleStatus_->setFont(statusFont);
 	simpleStatus_->setAlignment(Qt::AlignCenter);
 	simpleDetail_ = new QLabel(simplePage);
 	simpleDetail_->setAlignment(Qt::AlignCenter);
 	simpleDetail_->setWordWrap(true);
-	simpleDetail_->setStyleSheet(QStringLiteral("color: palette(mid);"));
+	simpleDetail_->setStyleSheet(QStringLiteral("color: #ffffff;"));
 	simpleStart_ = new QPushButton(tr("Start"), simplePage);
-	simpleStart_->setMinimumHeight(48);
+	simpleStart_->setMinimumHeight(40);
 	QFont startFont = simpleStart_->font();
-	startFont.setPointSize(startFont.pointSize() + 2);
+	startFont.setPointSize(startFont.pointSize() + 1);
 	startFont.setWeight(QFont::DemiBold);
 	simpleStart_->setFont(startFont);
-	advancedButton_ = new QPushButton(tr("Advanced settings"), simplePage);
-	advancedButton_->setFlat(true);
+	// Advanced settings: gear icon next to the start button.
+	advancedButton_ = new QPushButton(QStringLiteral("\u2699"), simplePage);
+	advancedButton_->setToolTip(tr("Advanced settings"));
+	advancedButton_->setFixedSize(40, 40);
+	advancedButton_->setCursor(Qt::PointingHandCursor);
+	advancedButton_->setStyleSheet(QStringLiteral(
+		"QPushButton { font-size: 20px; border: none; border-radius: 6px; background-color: rgba(128,128,128,0.25); }"
+		"QPushButton:hover { background-color: rgba(128,128,128,0.45); }"));
 	simpleLayout->addWidget(brand);
 	simpleLayout->addWidget(simpleStatus_);
 	simpleLayout->addWidget(simpleDetail_);
-	simpleLayout->addSpacing(6);
-	simpleLayout->addWidget(simpleStart_);
-	simpleLayout->addSpacing(8);
+	auto *simpleControls = new QHBoxLayout();
+	simpleControls->setContentsMargins(0, 2, 0, 2);
+	simpleControls->setSpacing(6);
+	simpleControls->addWidget(simpleStart_, 1);
+	simpleControls->addWidget(advancedButton_);
+	simpleLayout->addLayout(simpleControls);
 
 	// Total throughput chart (all networks combined) for the simple page.
-	auto *chartBox = new QWidget(simplePage);
-	auto *chartBoxLayout = new QVBoxLayout(chartBox);
-	chartBoxLayout->setContentsMargins(0, 0, 0, 0);
-	chartBoxLayout->setSpacing(2);
-	auto *simpleLegend = new QHBoxLayout();
-	simpleLegend->setContentsMargins(0, 0, 0, 0);
-	const auto addSimpleLegendItem = [simpleLegend, chartBox](const QString &name, const QColor &color, Qt::PenStyle style) {
-		auto *swatch = new QLabel(style == Qt::DashLine ? QStringLiteral("┄┄") : QStringLiteral("━━"), chartBox);
-		swatch->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(color.name()));
-		simpleLegend->addWidget(swatch);
-		simpleLegend->addWidget(new QLabel(name, chartBox));
-	};
-	addSimpleLegendItem(tr("Offered"), QColor(184, 196, 216), Qt::SolidLine);
-	addSimpleLegendItem(tr("Delivered"), QColor(111, 199, 164), Qt::SolidLine);
-	addSimpleLegendItem(tr("CC target"), QColor(225, 173, 82), Qt::DashLine);
-	simpleLegend->addWidget(new QLabel(tr("Mb/s · shared scale"), chartBox));
-	simpleLegend->addStretch(1);
-	chartBoxLayout->addLayout(simpleLegend);
-	chartBoxLayout->addWidget(new QLabel(tr("Offered, delivered & congestion target"), chartBox));
-	simpleChart_ = new HistoryChartWidget(chartBox);
-	simpleChart_->setMinimumHeight(110);
-	chartBoxLayout->addWidget(simpleChart_, 1);
-	simpleLayout->addWidget(chartBox, 1);
-	simpleLayout->addSpacing(4);
-	auto *simpleFooter = new QHBoxLayout();
-	simpleFooter->setContentsMargins(0, 0, 0, 0);
-	simpleFooter->addStretch(1);
-	simpleFooter->addWidget(advancedButton_);
-	simpleLayout->addLayout(simpleFooter);
+	simpleChart_ = new HistoryChartWidget(simplePage);
+	simpleChart_->setMinimumHeight(70);
+	simpleChart_->setMaximumHeight(140);
+	simpleLayout->addWidget(simpleChart_, 1);
+	simpleLayout->addStretch(1);
 
 	// --- Page 2: advanced view (encoder, bitrate, network adapters) -------
 	auto *advancedPage = new QWidget();
