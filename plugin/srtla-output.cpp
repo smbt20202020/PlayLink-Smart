@@ -887,9 +887,9 @@ static bool srtla_output_start(void *opaque)
 		srtla_engine_stop(data->engine);
 		return false;
 	}
-	if (!data->session->start() || !data->session->wait_connected(5000)) {
+	if (!data->session->start() || !data->session->wait_connected(15000)) {
 		const auto error = data->session->last_error().empty() ?
-			"Server did not respond within five seconds" : data->session->last_error();
+			"Server did not respond within 15 seconds" : data->session->last_error();
 		obs_output_set_last_error(data->output, error.c_str());
 		data->session.reset();
 		srtla_engine_stop(data->engine);

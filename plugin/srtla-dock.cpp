@@ -11,6 +11,9 @@
 
 #include <QCheckBox>
 #include <QInputDialog>
+#include <QIcon>
+#include <QPixmap>
+#include <QTransform>
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QScrollArea>
@@ -79,6 +82,40 @@ QString profile_string(const char *name, const QString &fallback = {})
 		return fallback;
 	const char *value = config_get_string(config, config_section, name);
 	return value ? QString::fromUtf8(value) : fallback;
+}
+
+// Gear icon drawn in code: always centred, never clipped, no font dependency.
+QIcon make_gear_icon(const QColor &normal, const QColor &hover)
+{
+	const auto render = [](const QColor &color) {
+		constexpr int logical = 24;
+		constexpr int scale = 4;
+		QPixmap pixmap(logical * scale, logical * scale);
+		pixmap.setDevicePixelRatio(scale);
+		pixmap.fill(Qt::transparent);
+		QPainter painter(&pixmap);
+		painter.setRenderHint(QPainter::Antialiasing, true);
+		painter.translate(logical / 2.0, logical / 2.0);
+		QPainterPath gear;
+		gear.addEllipse(QPointF(0.0, 0.0), 7.0, 7.0);
+		for (int i = 0; i < 8; ++i) {
+			QPainterPath tooth;
+			tooth.addRoundedRect(QRectF(-2.0, -10.5, 4.0, 5.0), 0.8, 0.8);
+			QTransform rotation;
+			rotation.rotate(i * 45.0);
+			gear = gear.united(rotation.map(tooth));
+		}
+		QPainterPath hole;
+		hole.addEllipse(QPointF(0.0, 0.0), 3.0, 3.0);
+		gear = gear.subtracted(hole);
+		painter.fillPath(gear, color);
+		painter.end();
+		return pixmap;
+	};
+	QIcon icon;
+	icon.addPixmap(render(normal), QIcon::Normal);
+	icon.addPixmap(render(hover), QIcon::Active);
+	return icon;
 }
 
 QString server_host_from_url(const QString &url)
@@ -562,32 +599,33 @@ SrtlaDock::SrtlaDock(QWidget *parent) : QWidget(parent)
 	simpleDetail_->setWordWrap(true);
 	simpleDetail_->setStyleSheet(QStringLiteral("color: #ffffff;"));
 	simpleStart_ = new QPushButton(tr("Start"), simplePage);
-	simpleStart_->setMinimumHeight(40);
+	simpleStart_->setFixedHeight(40);
 	QFont startFont = simpleStart_->font();
 	startFont.setPointSize(startFont.pointSize() + 1);
 	startFont.setWeight(QFont::DemiBold);
 	simpleStart_->setFont(startFont);
 	// Advanced settings: gear icon next to the start button.
-	advancedButton_ = new QPushButton(QStringLiteral("\u2699"), simplePage);
+	advancedButton_ = new QPushButton(simplePage);
+	advancedButton_->setIcon(make_gear_icon(QColor(QStringLiteral("#d0d0d0")), QColor(QStringLiteral("#ffffff"))));
+	advancedButton_->setIconSize(QSize(24, 24));
 	advancedButton_->setToolTip(tr("Advanced settings"));
 	advancedButton_->setFixedSize(40, 40);
 	advancedButton_->setFlat(true);
 	advancedButton_->setFocusPolicy(Qt::NoFocus);
 	advancedButton_->setCursor(Qt::PointingHandCursor);
-	// No frame or background; padding 0 so the glyph is never clipped.
 	advancedButton_->setStyleSheet(QStringLiteral(
-		"QPushButton { border: none; background: transparent; padding: 0px; margin: 0px; "
-		"font-family: 'Segoe UI Symbol', 'Segoe UI', sans-serif; font-size: 24px; color: #d0d0d0; }"
-		"QPushButton:hover { color: #ffffff; background: transparent; }"
-		"QPushButton:pressed { color: #9a9a9a; background: transparent; }"));
+		"QPushButton { border: none; background: transparent; padding: 0px; margin: 0px; }"
+		"QPushButton:hover { background: transparent; }"
+		"QPushButton:pressed { background: transparent; }"));
 	simpleLayout->addWidget(brand);
 	simpleLayout->addWidget(simpleStatus_);
 	simpleLayout->addWidget(simpleDetail_);
 	auto *simpleControls = new QHBoxLayout();
 	simpleControls->setContentsMargins(0, 2, 0, 2);
 	simpleControls->setSpacing(6);
-	simpleControls->addWidget(simpleStart_, 1);
-	simpleControls->addWidget(advancedButton_);
+	simpleControls->setAlignment(Qt::AlignVCenter);
+	simpleControls->addWidget(simpleStart_, 1, Qt::AlignVCenter);
+	simpleControls->addWidget(advancedButton_, 0, Qt::AlignVCenter);
 	simpleLayout->addLayout(simpleControls);
 
 	// Total throughput chart (all networks combined) for the simple page.
@@ -1452,6 +1490,37 @@ void SrtlaDock::updateSimpleChart()
 	}
 }
 
+bool SrtlaDock::scheduleAutoRetry(const QString &detail)
+{
+	// Only retry failures that happened before the stream ever went live and
+	// that look like a slow or lost first handshake (never configuration errors).
+	if (autoRetriesLeft_ <= 0 || wentLive_)
+		return false;
+	const QString lower = detail.toLower();
+	const bool transient = lower.contains(QStringLiteral("timed out")) ||
+			       lower.contains(QStringLiteral("did not respond")) ||
+			       lower.contains(QStringLiteral("connection setup failure")) ||
+			       lower.contains(QStringLiteral("connection failed")) ||
+			       lower.contains(QStringLiteral("unreachable"));
+	if (!transient)
+		return false;
+	--autoRetriesLeft_;
+	retryPending_ = true;
+	startStop_->setText(tr("Stop"));
+	state_->setText(tr("Starting"));
+	state_->setToolTip(QString());
+	QTimer::singleShot(1500, this, [this] {
+		if (!retryPending_)
+			return;
+		retryPending_ = false;
+		retrying_ = true;
+		toggleOutput();
+		retrying_ = false;
+		syncSimpleView();
+	});
+	return true;
+}
+
 void SrtlaDock::showSimplePage()
 {
 	advancedUnlocked_ = false;
@@ -1484,20 +1553,28 @@ void SrtlaDock::syncSimpleView()
 	QString label;
 	QString detail;
 	QString color = QStringLiteral("#8a8f98");
-	if (raw.startsWith(QStringLiteral("Error"))) {
+	const bool busy = running_ || retryPending_;
+	const bool engineFlag = running_ && raw == QStringLiteral("Error");
+	const bool delivering = !totalHistory_[1].empty() && totalHistory_[1].back() > 0.0;
+	if (raw.startsWith(QStringLiteral("Error")) && !engineFlag) {
+		// The stream is not running: a start failure or the output stopped.
 		label = tr("Connection problem");
 		color = QStringLiteral("#d64545");
 		detail = raw.mid(raw.indexOf(QLatin1Char(':')) + 1).trimmed();
-	} else if (!running_) {
+	} else if (!busy) {
 		label = tr("Ready");
-	} else if (raw == QStringLiteral("Live")) {
+	} else if (retryPending_) {
+		label = tr("Connecting…");
+		color = QStringLiteral("#d49a2a");
+	} else if (raw == QStringLiteral("Live") || (engineFlag && delivering)) {
+		// The engine keeps an old error flagged while data is still flowing.
 		label = tr("Live");
 		color = QStringLiteral("#2e9e6b");
 		detail = tr("Networks: %1 · %2").arg(metricValues_[5]->text(), metricValues_[3]->text());
 	} else if (raw == QStringLiteral("Starting")) {
 		label = tr("Connecting…");
 		color = QStringLiteral("#d49a2a");
-	} else if (raw == QStringLiteral("Reconnecting")) {
+	} else if (raw == QStringLiteral("Reconnecting") || engineFlag) {
 		label = tr("Reconnecting…");
 		color = QStringLiteral("#d49a2a");
 	} else if (raw == QStringLiteral("Waiting for network")) {
@@ -1513,8 +1590,8 @@ void SrtlaDock::syncSimpleView()
 	simpleDetail_->setVisible(!detail.isEmpty());
 	simpleStart_->setText(startStop_->text());
 	// Green while idle (Start), red while streaming (Stop).
-	const QString buttonColor = running_ ? QStringLiteral("#d64545") : QStringLiteral("#2e9e6b");
-	const QString buttonHover = running_ ? QStringLiteral("#e05a5a") : QStringLiteral("#38b27c");
+	const QString buttonColor = busy ? QStringLiteral("#d64545") : QStringLiteral("#2e9e6b");
+	const QString buttonHover = busy ? QStringLiteral("#e05a5a") : QStringLiteral("#38b27c");
 	simpleStart_->setStyleSheet(QStringLiteral("QPushButton { background-color: %1; color: white; border: none; "
 						   "border-radius: 6px; padding: 8px 16px; }"
 						   "QPushButton:hover { background-color: %2; }"
@@ -1562,6 +1639,10 @@ void SrtlaDock::onOutputStopped(struct obs_output *output, int code, const QStri
 	if (detail.isEmpty() && code != OBS_OUTPUT_SUCCESS)
 		detail = tr("output stopped unexpectedly (code %1)").arg(code);
 	stopOutput();
+	if (!detail.isEmpty() && scheduleAutoRetry(detail)) {
+		syncSimpleView();
+		return;
+	}
 	if (state_ && !detail.isEmpty()) {
 		state_->setText(tr("Error: %1").arg(visible_text(detail)));
 		state_->setToolTip(visible_text(detail));
@@ -1571,10 +1652,22 @@ void SrtlaDock::onOutputStopped(struct obs_output *output, int code, const QStri
 
 void SrtlaDock::toggleOutput()
 {
+	if (retryPending_) {
+		// Stop pressed while waiting for an automatic retry: cancel it.
+		retryPending_ = false;
+		autoRetriesLeft_ = 0;
+		startStop_->setText(tr("Start"));
+		state_->setText(tr("Idle"));
+		return;
+	}
 	if (running_) {
+		autoRetriesLeft_ = 0;
 		stopOutput();
 		return;
 	}
+	if (!retrying_)
+		autoRetriesLeft_ = 2;
+	wentLive_ = false;
 
 	const std::string server_url = PLAYLINK_SERVER_URL;
 	const std::string server_passphrase = PLAYLINK_PASSPHRASE;
@@ -1707,6 +1800,8 @@ void SrtlaDock::toggleOutput()
 		// A failed start must release the output and its encoder references.
 		// Keep the diagnostic visible after stopOutput resets the dock state.
 		stopOutput();
+		if (scheduleAutoRetry(detail))
+			return;
 		state_->setText(tr("Error: %1").arg(visible_text(detail)));
 		state_->setToolTip(visible_text(detail));
 		return;
@@ -1831,6 +1926,8 @@ void SrtlaDock::refreshStatus()
 		.arg(root.value(QStringLiteral("srt_dropped_bytes")).toInteger()));
 	const auto state = root.value(QStringLiteral("state")).toString(active > 0 ? tr("Live") : tr("Waiting for network"));
 	state_->setText(visible_text(state));
+	if (state == QStringLiteral("Live"))
+		wentLive_ = true;
 	const auto error = root.value(QStringLiteral("error")).toString();
 	state_->setToolTip(visible_text(error));
 	updateHistoryPanel();

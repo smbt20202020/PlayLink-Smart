@@ -56,6 +56,7 @@ private:
 	void showSimplePage();
 	void showAdvancedPage();
 	void syncSimpleView();
+	bool scheduleAutoRetry(const QString &detail);
 	void updateSimpleChart();
 	void loadProfile();
 	bool saveProfile();
@@ -102,6 +103,11 @@ private:
 	int latency_ms_ = 2000;
 	int pbkeylen_ = 16;
 	bool advancedUnlocked_ = false;
+	// Silent automatic retries when the very first connection attempt times out.
+	int autoRetriesLeft_ = 0;
+	bool retryPending_ = false;
+	bool retrying_ = false;
+	bool wentLive_ = false;
 	std::unordered_map<std::string, bool> selected_;
 	struct obs_output *output_ = nullptr;
 	struct obs_data *settings_ = nullptr;

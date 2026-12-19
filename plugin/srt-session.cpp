@@ -304,7 +304,7 @@ bool SrtSession::start()
 			int latency = impl_->latency_ms;
 			if (!set_option(SRTO_LATENCY, &latency, sizeof(latency), "SRTO_LATENCY"))
 				return;
-			int connect_timeout = 1000;
+			int connect_timeout = 3000;
 			if (!set_option(SRTO_CONNTIMEO, &connect_timeout, sizeof(connect_timeout), "SRTO_CONNTIMEO"))
 				return;
 			bool send_synchronous = false;
