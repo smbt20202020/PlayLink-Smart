@@ -63,7 +63,7 @@ jobs:
             os: windows-2022
             platform: windows
             arch: x86_64
-            artifact: PlayLink-Smart-obs32-windows-x64
+            artifact: payload-obs32-windows-x64
           - name: Linux x86_64
             obs: "32"
             os: ubuntu-24.04
@@ -95,7 +95,7 @@ jobs:
             os: windows-2025
             platform: windows
             arch: x86_64
-            artifact: PlayLink-Smart-obs33-windows-x64
+            artifact: payload-obs33-windows-x64
           - name: Linux x86_64
             obs: "33"
             os: ubuntu-26.04
@@ -460,7 +460,64 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
-          path: package/*
+          # Only the finished archive: package/ also holds the _CPack_Packages
+          # staging directory, a duplicate copy of every file.
+          path: |
+            package/*.zip
+            package/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-installer:
+    name: Windows installer (.exe)
+    needs: native-plugin
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Windows plugin packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: payload-obs3?-windows-x64
+          path: installer/downloads
+      - name: Prepare installer payload
+        shell: pwsh
+        run: |
+          foreach ($obs in '32', '33') {
+            $dir = "installer/downloads/payload-obs$obs-windows-x64"
+            $zip = Get-ChildItem $dir -Filter '*.zip' -File | Select-Object -First 1
+            if (!$zip) { throw "No Windows ZIP found for OBS $obs" }
+            $extract = "installer/extract$obs"
+            Expand-Archive -LiteralPath $zip.FullName -DestinationPath $extract -Force
+            $top = Get-ChildItem $extract -Directory | Select-Object -First 1
+            $payload = "installer/payload/obs$obs"
+            New-Item -ItemType Directory -Force -Path $payload | Out-Null
+            Copy-Item -Path (Join-Path $top.FullName '*') -Destination $payload -Recurse -Force
+          }
+          if (!(Test-Path 'installer/payload/obs32/obs-plugins/64bit/PlayLink-Smart.dll')) {
+            throw 'OBS 32 payload is missing PlayLink-Smart.dll'
+          }
+          if (!(Test-Path 'installer/payload/obs33/PlayLink-Smart/PlayLink-Smart.dll')) {
+            throw 'OBS 33 payload is missing PlayLink-Smart.dll'
+          }
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern '^project\(PlayLink-Smart VERSION ([0-9]+\.[0-9]+\.[0-9]+)').Matches[0].Groups[1].Value
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install Inno Setup' }
+          }
+          & $iscc "/DAppVersion=$version" installer/PlayLink-Smart.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+          $setup = Get-ChildItem installer/Output -Filter '*.exe' -File
+          if ($setup.Count -ne 1) { throw 'Expected exactly one installer EXE' }
+          Get-FileHash -Algorithm SHA256 -LiteralPath $setup[0].FullName | Format-List
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: PlayLink-Smart-Windows-Installer
+          path: installer/Output/*.exe
           if-no-files-found: error
           retention-days: 14
 
@@ -470,6 +527,7 @@ jobs:
     needs:
       - rust
       - native-plugin
+      - windows-installer
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -500,11 +558,11 @@ jobs:
           cd artifacts
           shopt -s nullglob
           archives=(./*.zip ./*.tar.gz)
-          if (( ${#archives[@]} != 10 )); then
-            echo "Expected ten native archives, found ${#archives[@]}" >&2
+          if (( ${#archives[@]} != 8 )); then
+            echo "Expected eight Linux/macOS archives, found ${#archives[@]}" >&2
             exit 1
           fi
-          find . -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) -print0 |
+          find . -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.exe' \) -print0 |
             sort -z |
             xargs -0 sha256sum > SHA256SUMS.txt
       - name: Create or update release
@@ -515,9 +573,9 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          assets=(artifacts/*.zip artifacts/*.tar.gz artifacts/SHA256SUMS.txt)
-          if (( ${#assets[@]} != 11 )); then
-            echo "Expected ten archives and SHA256SUMS.txt, found ${#assets[@]} release assets" >&2
+          assets=(artifacts/*.zip artifacts/*.tar.gz artifacts/*.exe artifacts/SHA256SUMS.txt)
+          if (( ${#assets[@]} != 10 )); then
+            echo "Expected eight archives, the Windows installer and SHA256SUMS.txt, found ${#assets[@]} release assets" >&2
             exit 1
           fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
