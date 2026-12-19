@@ -16,3 +16,9 @@ third_party/srtla_send/target/
 
 # generated build-time secrets
 branding-config.hpp
+
+# installer build intermediates
+installer/payload/
+installer/downloads/
+installer/extract*/
+installer/Output/
