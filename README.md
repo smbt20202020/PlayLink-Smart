@@ -14,6 +14,30 @@ The server address, stream ID and passphrase are **not** configurable in the UI.
 They are baked in at build time and any text shown on screen (errors, states,
 tooltips) is filtered so the server and the protocol names never appear.
 
+## Windows installer (.exe)
+
+CI builds a single file, `PlayLink-Smart-Setup-<version>.exe` (artifact **PlayLink-Smart-Windows-Installer**,
+also attached to tagged releases). It is the only Windows file to distribute: the plugin
+builds are embedded inside it (the intermediate `payload-*` artifacts are only for CI). Running it needs no manual steps:
+
+- It finds OBS Studio and its version automatically and copies the matching
+  build to the right place: OBS 32 into `<OBS>\obs-plugins\64bit` and
+  `<OBS>\data\obs-plugins\PlayLink-Smart`, OBS 33+ into
+  `C:\ProgramData\obs-studio\plugins\PlayLink-Smart`.
+- It removes the old `srtla-output` plugin so OBS never loads two copies.
+- It asks you to close OBS first if it is running.
+
+**Uninstall** (removes exactly the files the installer copied):
+Settings > Apps > Installed apps > *PlayLink Smart* > Uninstall (or Control
+Panel > Programs and Features), the Start Menu shortcut *Uninstall PlayLink
+Smart*, or `C:\Program Files\PlayLink Smart\unins000.exe`.
+
+Silent install/uninstall for deployment: `PlayLink-Smart-Setup-x.y.z.exe /VERYSILENT`
+and `"C:\Program Files\PlayLink Smart\unins000.exe" /VERYSILENT`.
+
+The installer is not code-signed, so Windows SmartScreen may show an
+"unknown publisher" warning (More info > Run anyway).
+
 ## Setting the server for a build (GitHub Actions)
 
 Add these under **Settings > Secrets and variables > Actions > Secrets**:
